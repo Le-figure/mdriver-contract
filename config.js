@@ -1,0 +1,2 @@
+window.MDRIVER_SUPABASE_URL = "https://lktnptalhuumlfyocyom.supabase.co";
+window.MDRIVER_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxrdG5wdGFsaHV1bWxmeW9jeW9tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM1MDIwNzMsImV4cCI6MjA5OTA3ODA3M30.C7XuFu9pujmJnsJPuvBPQz80W2hQCsEtkPT-jIRZako";
