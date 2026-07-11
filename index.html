@@ -226,7 +226,7 @@ table.list th{background:#fafafa;font-size:12px;text-transform:uppercase;color:#
             <tr><td class="labelcell">Cena/Price</td><td id="vPrice" class="valuecell"></td></tr>
             <tr><td class="signature-label">Podpis/Signature</td><td class="signature-label">Podpis/Signature</td></tr>
             <tr>
-              <td class="signature-box"><img src="./signature.png" class="sig-img" alt="Podpis"></td>
+              <td class="signature-box"><img id="carrierSignature" src="./signature.png" class="sig-img hidden" alt="Podpis"></td>
               <td class="signature-box"></td>
             </tr>
           </table>
@@ -258,6 +258,12 @@ const dateDisplay = (iso) => {
   return `${Number(d)}.${Number(m)}.${y}`;
 };
 const englishDate = (iso) => iso ? new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric'}).format(new Date(iso+'T12:00:00')) : '';
+const normalizeName = (value) => String(value || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/\s+/g, ' ')
+  .trim();
 
 let sb = null;
 let carriers=[], customers=[], vehicles=[], drivers=[], addresses=[], routes=[], rides=[];
@@ -546,6 +552,15 @@ function syncPreview(){
   $('vFrom').textContent=$('from').value;
   $('vTo').textContent=$('to').value;
   $('vPrice').textContent=$('price').value?`${money($('price').value)} Kč`:'';
+
+  const carrierName = $('carrierSelect').value==='__new__'
+    ? $('carrierName').value
+    : selectedCarrier()?.name;
+
+  $('carrierSignature').classList.toggle(
+    'hidden',
+    normalizeName(carrierName)!=='milos skacel'
+  );
 }
 
 async function ensureAddress(fullAddress){
