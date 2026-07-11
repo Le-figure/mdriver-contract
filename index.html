@@ -165,7 +165,7 @@ table.list th{background:#fafafa;font-size:12px;text-transform:uppercase;color:#
         <div class="section-title">Objednatel / Client</div>
         <label>Vybrat objednatele<select id="clientSelect"></select></label>
         <label>Název objednatele<input id="clientName" readonly></label>
-        <label>Adresa objednatele<textarea id="clientAddress" readonly></textarea></label>
+        <label>Adresa objednatele<textarea id="clientAddress" placeholder="Ulice a číslo&#10;PSČ a město" readonly></textarea></label>
         <div class="row">
           <label>IČ<input id="clientIc" readonly></label>
           <label>DIČ<input id="clientDic" readonly></label>
@@ -339,7 +339,10 @@ async function loadLookups(){
 
 function fillSelects(){
   $('carrierSelect').innerHTML=carriers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  $('clientSelect').innerHTML='<option value="">Vyber objednatele</option>'+customers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('clientSelect').innerHTML=
+    '<option value="">Vyber objednatele</option>'+
+    '<option value="__new__">＋ Nový objednatel</option>'+
+    customers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
   const internal=drivers.filter(d=>d.driver_group==='internal');
   const external=drivers.filter(d=>d.driver_group==='external');
   $('driverSelect').innerHTML='<option value="">Vyber řidiče</option>'+
@@ -361,12 +364,28 @@ function selectedVehicle(){
   return vehicles.find(v=>v.id===id);
 }
 
+function setClientFieldsEditable(editable){
+  ['clientName','clientAddress','clientIc','clientDic'].forEach(id=>{
+    $(id).readOnly=!editable;
+  });
+}
+
 function applyClient(){
-  const c=selectedCustomer();
+  const isNew=$('clientSelect').value==='__new__';
+  const c=isNew?null:selectedCustomer();
+
+  setClientFieldsEditable(isNew);
+
   $('clientName').value=c?.name||'';
-  $('clientAddress').value=c?`${c.address_line}\n${c.city_line}`:'';
+  $('clientAddress').value=c?`${c.address_line||''}\n${c.city_line||''}`.trim():'';
   $('clientIc').value=c?.company_id||'';
   $('clientDic').value=c?.vat_id||'';
+
+  if(isNew){
+    $('clientName').focus();
+    showNotice('Vyplň nového objednatele. Uloží se při uložení jízdy.');
+  }
+
   savedRideId=null;
   syncPreview();
 }
@@ -438,12 +457,74 @@ async function ensureAddress(fullAddress){
   return data.id;
 }
 
-async function saveRide(silent){
-  const c=selectedCarrier(), cl=selectedCustomer(), d=selectedDriver(), v=selectedVehicle();
-  if(!c||!cl||!$('passenger').value.trim()||!$('date').value||!$('time').value||!$('from').value.trim()||!$('to').value.trim()||!$('price').value||!d||!v){
-    showNotice('Doplň všechny údaje jízdy, objednatele, řidiče a vůz.',true);return false;
+async function ensureCustomer(){
+  const selectedValue=$('clientSelect').value;
+
+  if(selectedValue && selectedValue!=='__new__'){
+    return selectedCustomer();
   }
+
+  if(selectedValue!=='__new__'){
+    return null;
+  }
+
+  const name=$('clientName').value.trim();
+  const addressLines=$('clientAddress').value
+    .split('\n')
+    .map(line=>line.trim())
+    .filter(Boolean);
+
+  if(!name){
+    throw new Error('Vyplň název nového objednatele.');
+  }
+
+  const existing=customers.find(c=>c.name.trim().toLowerCase()===name.toLowerCase());
+  if(existing){
+    $('clientSelect').value=existing.id;
+    applyClient();
+    return existing;
+  }
+
+  const payload={
+    name,
+    address_line:addressLines[0]||'',
+    city_line:addressLines.slice(1).join(' ')||'',
+    company_id:$('clientIc').value.trim()||null,
+    vat_id:$('clientDic').value.trim()||null
+  };
+
+  const {data,error}=await sb
+    .from('customers')
+    .insert(payload)
+    .select('*')
+    .single();
+
+  if(error)throw error;
+
+  customers.push(data);
+  customers.sort((a,b)=>a.name.localeCompare(b.name,'cs'));
+  fillSelects();
+  $('clientSelect').value=data.id;
+  applyClient();
+
+  showNotice(`Objednatel „${data.name}“ byl uložen.`);
+  return data;
+}
+
+async function saveRide(silent){
+  const c=selectedCarrier(), d=selectedDriver(), v=selectedVehicle();
+
+  if(!c||!$('passenger').value.trim()||!$('date').value||!$('time').value||!$('from').value.trim()||!$('to').value.trim()||!$('price').value||!d||!v){
+    showNotice('Doplň všechny údaje jízdy, řidiče a vůz.',true);return false;
+  }
+
   try{
+    const cl=await ensureCustomer();
+    if(!cl){
+      showNotice('Vyber objednatele nebo zvol „Nový objednatel“.',true);
+      return false;
+    }
+
     const fromId=await ensureAddress($('from').value);
     const toId=await ensureAddress($('to').value);
     const payload={
@@ -505,8 +586,9 @@ async function copyDriverInfo(){
   showNotice('Detaily pro klienta byly zkopírovány.');
 }
 async function saveAndPrint() {
+  const clientName = $('clientName').value.trim();
   const passengerName = $('passenger').value.trim();
-  const pdfName = (passengerName || 'Mdriver Contract')
+  const pdfName = (clientName || passengerName || 'Mdriver Contract')
     .replace(/[\/:*?\"<>|]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
