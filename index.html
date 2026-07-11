@@ -161,6 +161,12 @@ table.list th{background:#fafafa;font-size:12px;text-transform:uppercase;color:#
         <p class="hint">Jízda se uloží do online databáze. Stejné údaje použije smlouva i zpráva klientovi.</p>
 
         <label>Dopravce / Carrier<select id="carrierSelect"></select></label>
+        <label>Název dopravce<input id="carrierName" readonly></label>
+        <label>Adresa dopravce<textarea id="carrierAddress" placeholder="Ulice a číslo&#10;PSČ a město" readonly></textarea></label>
+        <div class="row">
+          <label>IČ<input id="carrierIc" readonly></label>
+          <label>DIČ<input id="carrierDic" readonly></label>
+        </div>
 
         <div class="section-title">Objednatel / Client</div>
         <label>Vybrat objednatele<select id="clientSelect"></select></label>
@@ -296,6 +302,7 @@ async function enterApp(){
   $('time').value='09:00';
   $('monthFilter').value=monthNow();
   bindEvents();
+  applyCarrier();
   syncPreview();
 }
 
@@ -304,7 +311,7 @@ function bindEvents(){
     el.addEventListener('input',syncPreview);
     el.addEventListener('change',syncPreview);
   });
-  $('carrierSelect').onchange=syncPreview;
+  $('carrierSelect').onchange=applyCarrier;
   $('clientSelect').onchange=applyClient;
   $('driverSelect').onchange=applyDriver;
   $('carSelect').onchange=applyCar;
@@ -338,7 +345,9 @@ async function loadLookups(){
 }
 
 function fillSelects(){
-  $('carrierSelect').innerHTML=carriers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('carrierSelect').innerHTML=
+    carriers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')+
+    '<option value="__new__">＋ Nový dopravce</option>';
   $('clientSelect').innerHTML=
     '<option value="">Vyber objednatele</option>'+
     '<option value="__new__">＋ Nový objednatel</option>'+
@@ -362,6 +371,32 @@ function selectedVehicle(){
   const d=selectedDriver();
   const id=d?.driver_group==='external'?d.fixed_vehicle_id:$('carSelect').value;
   return vehicles.find(v=>v.id===id);
+}
+
+function setCarrierFieldsEditable(editable){
+  ['carrierName','carrierAddress','carrierIc','carrierDic'].forEach(id=>{
+    $(id).readOnly=!editable;
+  });
+}
+
+function applyCarrier(){
+  const isNew=$('carrierSelect').value==='__new__';
+  const c=isNew?null:selectedCarrier();
+
+  setCarrierFieldsEditable(isNew);
+
+  $('carrierName').value=c?.name||'';
+  $('carrierAddress').value=c?`${c.address_line||''}\n${c.city_line||''}`.trim():'';
+  $('carrierIc').value=c?.company_id||'';
+  $('carrierDic').value=c?.vat_id||'';
+
+  if(isNew){
+    $('carrierName').focus();
+    showNotice('Vyplň nového dopravce. Uloží se při uložení jízdy.');
+  }
+
+  savedRideId=null;
+  syncPreview();
 }
 
 function setClientFieldsEditable(editable){
@@ -426,7 +461,11 @@ function applyRoute(id){
 }
 
 function carrierText(c){
-  return c?`${c.name}\n${c.address_line}\n${c.city_line}\nIČ: ${c.company_id||''}\nDIČ: ${c.vat_id||''}`:'';
+  if($('carrierSelect').value==='__new__'){
+    const address=$('carrierAddress').value.trim();
+    return `${$('carrierName').value.trim()}${address?'\n'+address:''}\nIČ: ${$('carrierIc').value.trim()}\nDIČ: ${$('carrierDic').value.trim()}`;
+  }
+  return c?`${c.name}\n${c.address_line||''}\n${c.city_line||''}\nIČ: ${c.company_id||''}\nDIČ: ${c.vat_id||''}`:'';
 }
 function clientText(c){
   return c?`${c.name}\n${c.address_line}\n${c.city_line}\nIČ: ${c.company_id||''}\nDIČ: ${c.vat_id||''}`:'';
@@ -455,6 +494,61 @@ async function ensureAddress(fullAddress){
   addresses.push(data);
   $('addressList').innerHTML=addresses.map(x=>`<option value="${esc(x.full_address)}"></option>`).join('');
   return data.id;
+}
+
+async function ensureCarrier(){
+  const selectedValue=$('carrierSelect').value;
+
+  if(selectedValue && selectedValue!=='__new__'){
+    return selectedCarrier();
+  }
+
+  if(selectedValue!=='__new__'){
+    return null;
+  }
+
+  const name=$('carrierName').value.trim();
+  const addressLines=$('carrierAddress').value
+    .split('\n')
+    .map(line=>line.trim())
+    .filter(Boolean);
+
+  if(!name){
+    throw new Error('Vyplň název nového dopravce.');
+  }
+
+  const existing=carriers.find(c=>c.name.trim().toLowerCase()===name.toLowerCase());
+  if(existing){
+    fillSelects();
+    $('carrierSelect').value=existing.id;
+    applyCarrier();
+    return existing;
+  }
+
+  const payload={
+    name,
+    address_line:addressLines[0]||'',
+    city_line:addressLines.slice(1).join(' ')||'',
+    company_id:$('carrierIc').value.trim()||null,
+    vat_id:$('carrierDic').value.trim()||null
+  };
+
+  const {data,error}=await sb
+    .from('carriers')
+    .insert(payload)
+    .select('*')
+    .single();
+
+  if(error)throw error;
+
+  carriers.push(data);
+  carriers.sort((a,b)=>a.name.localeCompare(b.name,'cs'));
+  fillSelects();
+  $('carrierSelect').value=data.id;
+  applyCarrier();
+
+  showNotice(`Dopravce „${data.name}“ byl uložen.`);
+  return data;
 }
 
 async function ensureCustomer(){
@@ -512,13 +606,19 @@ async function ensureCustomer(){
 }
 
 async function saveRide(silent){
-  const c=selectedCarrier(), d=selectedDriver(), v=selectedVehicle();
+  const d=selectedDriver(), v=selectedVehicle();
 
-  if(!c||!$('passenger').value.trim()||!$('date').value||!$('time').value||!$('from').value.trim()||!$('to').value.trim()||!$('price').value||!d||!v){
+  if(!$('passenger').value.trim()||!$('date').value||!$('time').value||!$('from').value.trim()||!$('to').value.trim()||!$('price').value||!d||!v){
     showNotice('Doplň všechny údaje jízdy, řidiče a vůz.',true);return false;
   }
 
   try{
+    const c=await ensureCarrier();
+    if(!c){
+      showNotice('Vyber dopravce nebo zvol „Nový dopravce“.',true);
+      return false;
+    }
+
     const cl=await ensureCustomer();
     if(!cl){
       showNotice('Vyber objednatele nebo zvol „Nový objednatel“.',true);
