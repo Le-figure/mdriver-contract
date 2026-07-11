@@ -705,9 +705,8 @@ async function copyDriverInfo(){
   showNotice('Detaily pro klienta byly zkopírovány.');
 }
 async function saveAndPrint() {
-  const clientName = $('clientName').value.trim();
   const passengerName = $('passenger').value.trim();
-  const pdfName = (clientName || passengerName || 'Mdriver Contract')
+  const pdfName = (passengerName || 'Mdriver Contract')
     .replace(/[\/:*?\"<>|]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
