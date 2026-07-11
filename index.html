@@ -550,16 +550,35 @@ function syncPreview(){
 
 async function ensureAddress(fullAddress){
   const clean=fullAddress.trim();
-  let a=addresses.find(x=>x.full_address.toLowerCase()===clean.toLowerCase());
+  if(!clean)throw new Error('Adresa nesmí být prázdná.');
+
+  let a=addresses.find(x=>
+    String(x.full_address||'').trim().toLowerCase()===clean.toLowerCase()
+  );
+
   if(a)return a.id;
+
   const {data,error}=await sb.from('addresses').insert({
-    name:clean.split(',')[0].trim(),
+    name:clean.split(',')[0].trim()||clean,
     full_address:clean,
-    address_type:'other'
+    address_type:'other',
+    active:true
   }).select('*').single();
+
   if(error)throw error;
+
   addresses.push(data);
-  $('addressList').innerHTML=addresses.map(x=>`<option value="${esc(x.full_address)}"></option>`).join('');
+  addresses.sort((x,y)=>
+    String(x.name||x.full_address||'').localeCompare(
+      String(y.name||y.full_address||''),
+      'cs'
+    )
+  );
+
+  $('addressList').innerHTML=addresses
+    .map(x=>`<option value="${esc(x.full_address)}"></option>`)
+    .join('');
+
   return data.id;
 }
 
