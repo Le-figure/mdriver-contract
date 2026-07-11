@@ -345,9 +345,15 @@ async function loadLookups(){
 }
 
 function fillSelects(){
+  const selectedCarrierValue=$('carrierSelect')?.value||'';
+  const selectedClientValue=$('clientSelect')?.value||'';
+  const selectedDriverValue=$('driverSelect')?.value||'';
+  const selectedCarValue=$('carSelect')?.value||'';
+
   $('carrierSelect').innerHTML=
     carriers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')+
     '<option value="__new__">＋ Nový dopravce</option>';
+
   $('clientSelect').innerHTML=
     '<option value="">Vyber objednatele</option>'+
     '<option value="__new__">＋ Nový objednatel</option>'+
@@ -362,6 +368,19 @@ function fillSelects(){
   $('addressList').innerHTML=addresses.map(a=>`<option value="${esc(a.full_address)}"></option>`).join('');
   $('favoriteRoutes').innerHTML=routes.map(r=>`<button type="button" data-id="${r.id}">⭐ ${esc(r.name)}<br>${money(r.price)} Kč</button>`).join('');
   $('favoriteRoutes').querySelectorAll('button').forEach(btn=>btn.onclick=()=>applyRoute(btn.dataset.id));
+
+  if(selectedCarrierValue && [...$('carrierSelect').options].some(o=>o.value===selectedCarrierValue)){
+    $('carrierSelect').value=selectedCarrierValue;
+  }
+  if(selectedClientValue && [...$('clientSelect').options].some(o=>o.value===selectedClientValue)){
+    $('clientSelect').value=selectedClientValue;
+  }
+  if(selectedDriverValue && [...$('driverSelect').options].some(o=>o.value===selectedDriverValue)){
+    $('driverSelect').value=selectedDriverValue;
+  }
+  if(selectedCarValue && [...$('carSelect').options].some(o=>o.value===selectedCarValue)){
+    $('carSelect').value=selectedCarValue;
+  }
 }
 
 function selectedCarrier(){return carriers.find(c=>c.id===$('carrierSelect').value)}
