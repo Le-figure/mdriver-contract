@@ -194,11 +194,13 @@ table.list th{background:#fafafa;font-size:12px;text-transform:uppercase;color:#
 
         <div class="section-title">Řidič a vůz</div>
         <label>Řidič<select id="driverSelect"></select></label>
+        <label id="manualDriverNameLabel" class="hidden">Jméno řidiče<input id="manualDriverName"></label>
         <label>Telefon řidiče<input id="driverPhone" readonly></label>
         <label id="carLabel">Vůz<select id="carSelect"></select></label>
         <label>Vůz pro klienta<input id="clientCar" readonly></label>
         <label>SPZ vozu<input id="carPlate" readonly></label>
         <p id="externalHint" class="small hidden">U externího řidiče se vůz a SPZ doplní automaticky.</p>
+        <p id="manualDriverHint" class="small hidden">Ručně zadaný řidič a vůz se při uložení jízdy uloží do databáze pro příště.</p>
 
         <button id="generateInfo" class="btn secondary" type="button">Vygenerovat údaje pro klienta</button>
         <button id="copyInfo" class="btn light" type="button">Copy for Client</button>
@@ -361,6 +363,7 @@ function fillSelects(){
   const internal=drivers.filter(d=>d.driver_group==='internal');
   const external=drivers.filter(d=>d.driver_group==='external');
   $('driverSelect').innerHTML='<option value="">Vyber řidiče</option>'+
+    '<option value="__manual__">＋ Zadat řidiče ručně</option>'+
     `<optgroup label="Mdriver Drivers">${internal.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</optgroup>`+
     `<optgroup label="External Drivers">${external.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</optgroup>`;
   $('carSelect').innerHTML='<option value="">Vyber vůz</option>'+
@@ -385,8 +388,35 @@ function fillSelects(){
 
 function selectedCarrier(){return carriers.find(c=>c.id===$('carrierSelect').value)}
 function selectedCustomer(){return customers.find(c=>c.id===$('clientSelect').value)}
-function selectedDriver(){return drivers.find(d=>d.id===$('driverSelect').value)}
+function isManualDriver(){
+  return $('driverSelect').value==='__manual__';
+}
+
+function selectedDriver(){
+  if(isManualDriver()){
+    return {
+      id:null,
+      name:$('manualDriverName').value.trim(),
+      phone:$('driverPhone').value.trim(),
+      driver_group:'external',
+      fixed_vehicle_id:null,
+      manual:true
+    };
+  }
+  return drivers.find(d=>d.id===$('driverSelect').value);
+}
+
 function selectedVehicle(){
+  if(isManualDriver()){
+    return {
+      id:null,
+      internal_name:$('clientCar').value.trim()||'Externí vůz',
+      client_name:$('clientCar').value.trim(),
+      licence_plate:$('carPlate').value.trim(),
+      vehicle_group:'external',
+      manual:true
+    };
+  }
   const d=selectedDriver();
   const id=d?.driver_group==='external'?d.fixed_vehicle_id:$('carSelect').value;
   return vehicles.find(v=>v.id===id);
@@ -445,18 +475,36 @@ function applyClient(){
 }
 
 function applyDriver(){
+  const manual=isManualDriver();
   const d=selectedDriver();
-  $('driverPhone').value=d?.phone||'';
   const external=d?.driver_group==='external';
-  $('carLabel').classList.toggle('hidden',external);
-  $('externalHint').classList.toggle('hidden',!external);
-  if(external){
-    const v=vehicles.find(x=>x.id===d.fixed_vehicle_id);
-    $('clientCar').value=v?.client_name||'';
-    $('carPlate').value=v?.licence_plate||'';
+
+  $('manualDriverNameLabel').classList.toggle('hidden',!manual);
+  $('manualDriverHint').classList.toggle('hidden',!manual);
+  $('carLabel').classList.toggle('hidden',external||manual);
+  $('externalHint').classList.toggle('hidden',!external||manual);
+
+  $('driverPhone').readOnly=!manual;
+  $('clientCar').readOnly=!manual;
+  $('carPlate').readOnly=!manual;
+
+  if(manual){
+    $('manualDriverName').value='';
+    $('driverPhone').value='';
+    $('clientCar').value='';
+    $('carPlate').value='';
+    $('manualDriverName').focus();
   }else{
-    applyCar();
+    $('driverPhone').value=d?.phone||'';
+    if(external){
+      const v=vehicles.find(x=>x.id===d.fixed_vehicle_id);
+      $('clientCar').value=v?.client_name||'';
+      $('carPlate').value=v?.licence_plate||'';
+    }else{
+      applyCar();
+    }
   }
+
   savedRideId=null;
   syncPreview();
 }
@@ -624,14 +672,106 @@ async function ensureCustomer(){
   return data;
 }
 
-async function saveRide(silent){
-  const d=selectedDriver(), v=selectedVehicle();
+async function ensureDriverAndVehicle(){
+  if(!isManualDriver()){
+    return {
+      driver:selectedDriver(),
+      vehicle:selectedVehicle()
+    };
+  }
 
-  if(!$('passenger').value.trim()||!$('date').value||!$('time').value||!$('from').value.trim()||!$('to').value.trim()||!$('price').value||!d||!v){
+  const driverName=$('manualDriverName').value.trim();
+  const phone=$('driverPhone').value.trim();
+  const vehicleName=$('clientCar').value.trim();
+  const plate=$('carPlate').value.trim();
+
+  if(!driverName)throw new Error('Vyplň jméno řidiče.');
+  if(!phone)throw new Error('Vyplň telefon řidiče.');
+  if(!vehicleName)throw new Error('Vyplň vůz pro klienta.');
+  if(!plate)throw new Error('Vyplň SPZ vozu.');
+
+  let vehicle=vehicles.find(v=>
+    String(v.licence_plate||'').trim().toLowerCase()===plate.toLowerCase()
+  );
+
+  if(!vehicle){
+    const vehiclePayload={
+      internal_name:vehicleName,
+      client_name:vehicleName,
+      licence_plate:plate,
+      vehicle_group:'external',
+      active:true
+    };
+
+    const vehicleResult=await sb
+      .from('vehicles')
+      .insert(vehiclePayload)
+      .select('*')
+      .single();
+
+    if(vehicleResult.error)throw vehicleResult.error;
+    vehicle=vehicleResult.data;
+    vehicles.push(vehicle);
+  }
+
+  let driver=drivers.find(d=>
+    d.name.trim().toLowerCase()===driverName.toLowerCase() &&
+    String(d.phone||'').trim()===phone
+  );
+
+  if(!driver){
+    const driverPayload={
+      name:driverName,
+      phone,
+      driver_group:'external',
+      fixed_vehicle_id:vehicle.id,
+      active:true
+    };
+
+    const driverResult=await sb
+      .from('drivers')
+      .insert(driverPayload)
+      .select('*')
+      .single();
+
+    if(driverResult.error)throw driverResult.error;
+    driver=driverResult.data;
+    drivers.push(driver);
+  }else if(driver.fixed_vehicle_id!==vehicle.id){
+    const updateResult=await sb
+      .from('drivers')
+      .update({fixed_vehicle_id:vehicle.id})
+      .eq('id',driver.id)
+      .select('*')
+      .single();
+
+    if(updateResult.error)throw updateResult.error;
+    Object.assign(driver,updateResult.data);
+  }
+
+  drivers.sort((a,b)=>a.name.localeCompare(b.name,'cs'));
+  vehicles.sort((a,b)=>String(a.internal_name||'').localeCompare(String(b.internal_name||''),'cs'));
+
+  fillSelects();
+  $('driverSelect').value=driver.id;
+  applyDriver();
+
+  showNotice(`Řidič „${driver.name}“ byl uložen.`);
+  return {driver,vehicle};
+}
+
+async function saveRide(silent){
+  if(!$('passenger').value.trim()||!$('date').value||!$('time').value||!$('from').value.trim()||!$('to').value.trim()||!$('price').value||!$('driverSelect').value){
     showNotice('Doplň všechny údaje jízdy, řidiče a vůz.',true);return false;
   }
 
   try{
+    const {driver:d,vehicle:v}=await ensureDriverAndVehicle();
+    if(!d||!v){
+      showNotice('Doplň řidiče a vůz.',true);
+      return false;
+    }
+
     const c=await ensureCarrier();
     if(!c){
       showNotice('Vyber dopravce nebo zvol „Nový dopravce“.',true);
@@ -847,7 +987,7 @@ async function saveAndPrint() {
   }, 800);
 }
 function clearTrip(){
-  ['passenger','from','to','price'].forEach(id=>$(id).value='');
+  ['passenger','from','to','price','manualDriverName'].forEach(id=>$(id).value='');
   $('time').value='09:00';
   $('date').value=todayIso();
   $('driverInfoBox').classList.add('hidden');
