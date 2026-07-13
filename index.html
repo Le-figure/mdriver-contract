@@ -557,10 +557,9 @@ function syncPreview(){
     ? $('carrierName').value
     : selectedCarrier()?.name;
 
-  $('carrierSignature').classList.toggle(
-    'hidden',
-    normalizeName(carrierName)!=='milos skacel'
-  );
+  const showSignature = normalizeName(carrierName)==='milos skacel';
+  $('carrierSignature').classList.toggle('hidden', !showSignature);
+  $('carrierSignature').style.display = showSignature ? 'block' : 'none';
 }
 
 async function ensureAddress(fullAddress){
@@ -922,6 +921,10 @@ async function saveAndPrint() {
 
         * {
           box-sizing: border-box;
+        }
+
+        .hidden {
+          display: none !important;
         }
 
         html, body {
